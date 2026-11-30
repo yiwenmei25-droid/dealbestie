@@ -86,9 +86,9 @@ function renderAll(){
 async function renderAcc(a,d){
   try{
     const t=await token(a);
-    const j=await api(t,'user/info/?fields=open_id,avatar_url,display_name,username,follower_count,following_count,likes_count,video_count');
+    const j=await api(t,'user/info/?fields=open_id,avatar_url,display_name,follower_count,following_count,likes_count,video_count');
     const u=j.data&&j.data.user;if(!u)throw new Error(j.error&&j.error.message||'Could not load profile');
-    d.innerHTML='<div class="row"><img class="avatar" src="'+esc(u.avatar_url)+'"><div><b>'+esc(u.display_name)+'</b> <span class="muted">@'+esc(u.username)+'</span><div class="stats muted"><span>Followers '+u.follower_count+'</span><span>Following '+u.following_count+'</span><span>Likes '+u.likes_count+'</span><span>Videos '+u.video_count+'</span></div></div></div>'+
+    d.innerHTML='<div class="row"><img class="avatar" src="'+esc(u.avatar_url)+'"><div><b>'+esc(u.display_name)+'</b><div class="stats muted"><span>Followers '+u.follower_count+'</span><span>Following '+u.following_count+'</span><span>Likes '+u.likes_count+'</span><span>Videos '+u.video_count+'</span></div></div></div>'+
       '<p class="row"><button class="btn alt" data-a="videos">Load videos</button><button class="btn alt" data-a="post">Post a video</button><button class="btn alt" data-a="remove">Disconnect</button></p><div class="out"></div>';
     d.querySelector('[data-a=videos]').onclick=()=>videos(a,d);
     d.querySelector('[data-a=post]').onclick=()=>postForm(a,d);
