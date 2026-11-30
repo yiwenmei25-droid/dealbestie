@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DealBestie</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:820px;margin:32px auto;padding:0 16px;color:#222;line-height:1.5;background:#fafafa}
+a{color:#e0245e}nav a{margin-right:16px}
+.btn{display:inline-block;background:#111;color:#fff;padding:10px 16px;border-radius:8px;border:0;cursor:pointer;font-size:14px;text-decoration:none}
+.btn.alt{background:#fff;color:#111;border:1px solid #ccc}
+.card{background:#fff;border:1px solid #e5e5e5;border-radius:12px;padding:16px;margin:16px 0}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.avatar{width:56px;height:56px;border-radius:50%;object-fit:cover}
+.stats span{display:inline-block;margin-right:16px}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px;border-bottom:1px solid #eee;text-align:left}
+input,select,textarea{font:inherit;padding:8px;border:1px solid #ccc;border-radius:8px;width:100%;box-sizing:border-box}
+label{font-size:13px;color:#555}.muted{color:#777;font-size:13px}.ok{color:#0a7d32}.err{color:#c00}
+details summary{cursor:pointer}
+</style>
+</head>
+<body>
+<nav><a href="./">Home</a><a href="terms.html">Terms</a><a href="privacy.html">Privacy</a></nav>
+<h1>DealBestie</h1>
+<p>Daily deal videos from Mawi and friends. This is DealBestie's internal content tool: our team connects our own TikTok accounts (DealBestie, Ami and Jiro), sees how each account and video performs, and posts our deal videos.</p>
+
+<details class="card" id="setup"><summary><b>Setup</b> <span class="muted">(owner only, saved in this browser)</span></summary>
+<p class="muted">App credentials stay in this browser only. They are only ever sent to TikTok.</p>
+<label>Client key</label><input id="ck"><br><br>
+<label>Client secret</label><input id="cs" type="password"><br><br>
+<button class="btn" onclick="saveCreds()">Save</button> <span id="credmsg" class="muted"></span>
+</details>
+
+<div class="card">
+<h2 style="margin-top:0">Connect an account</h2>
+<p class="muted">Each of our accounts is connected separately with Login Kit.</p>
+<button class="btn" onclick="login()">Continue with TikTok</button>
+<div id="msg"></div>
+</div>
+
+<div id="accounts"></div>
+
+<p class="muted">Find us on <a href="https://www.tiktok.com/@dealbestie123">TikTok</a>, <a href="https://www.instagram.com/dealbestie123">Instagram</a> and <a href="https://dealbestie.carrd.co">our site</a>.</p>
+
+<script>
+const API='https://open.tiktokapis.com/v2/';
+const REDIRECT=location.origin+location.pathname.replace(/[^/]*$/,'');
+const SCOPES='user.info.basic,user.info.stats,video.list,video.upload,video.publish';
+const ls={get:(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k));return v==null?d:v}catch(e){return d}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function creds(){return ls.get('db_creds',{})}
+function saveCreds(){ls.set('db_creds',{ck:$('ck').value.trim(),cs:$('cs').value.trim()});$('credmsg').textContent='Saved.'}
+function say(html,cls){$('msg').innerHTML='<p class="'+(cls||'')+'">'+html+'</p>'}
+function login(){
+  const c=creds();if(!c.ck){$('setup').open=true;say('Add the client key in Setup first.','err');return}
+  const st=Math.random().toString(36).slice(2);ls.set('db_state',st);
+  location.href='https://www.tiktok.com/v2/auth/authorize/?client_key='+encodeURIComponent(c.ck)+'&scope='+SCOPES+'&response_type=code&redirect_uri='+encodeURIComponent(REDIRECT)+'&state='+st+'&disable_auto_auth=1';
+}
+async function form(url,data){const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(data)});return r.json()}
+async function api(tok,path,opt){opt=opt||{};const h={'Authorization':'Bearer '+tok};if(opt.body)h['Content-Type']='application/json; charset=UTF-8';const r=await fetch(API+path,{method:opt.method||'GET',headers:h,body:opt.body?JSON.stringify(opt.body):undefined});return r.json()}
+function accounts(){return ls.get('db_accounts',{})}
+function saveAcc(a){const all=accounts();all[a.open_id]=a;ls.set('db_accounts',all)}
+async function token(a){
+  if(Date.now()<a.expires_at-60000)return a.access_token;
+  const c=creds();const j=await form(API+'oauth/token/',{client_key:c.ck,client_secret:c.cs,grant_type:'refresh_token',refresh_token:a.refresh_token});
+  if(!j.access_token)throw new Error(j.error_description||'Session expired, please reconnect.');
+  Object.assign(a,{access_token:j.access_token,refresh_token:j.refresh_token,expires_at:Date.now()+j.expires_in*1000});saveAcc(a);return a.access_token;
+}
+async function handleCallback(){
+  const p=new URLSearchParams(location.search);
+  if(p.get('error')){say('Authorization was cancelled: '+esc(p.get('error_description')||p.get('error')),'err');history.replaceState(null,'',REDIRECT);return}
+  if(!p.get('code'))return;
+  history.replaceState(null,'',REDIRECT);
+  if(p.get('state')!==ls.get('db_state'))return say('Please try connecting again.','err');
+  const c=creds();say('Connecting…');
+  const j=await form(API+'oauth/token/',{client_key:c.ck,client_secret:c.cs,code:p.get('code'),grant_type:'authorization_code',redirect_uri:REDIRECT});
+  if(!j.access_token)return say('Could not connect: '+esc(j.error_description||j.error),'err');
+  saveAcc({open_id:j.open_id,access_token:j.access_token,refresh_token:j.refresh_token,expires_at:Date.now()+j.expires_in*1000,scope:j.scope});
+  say('Account connected.','ok');
+}
+function renderAll(){
+  const all=Object.values(accounts());$('accounts').innerHTML='';
+  all.forEach(a=>{const d=document.createElement('div');d.className='card';$('accounts').appendChild(d);renderAcc(a,d)});
+}
+async function renderAcc(a,d){
+  try{
+    const t=await token(a);
+    const j=await api(t,'user/info/?fields=open_id,avatar_url,display_name,username,follower_count,following_count,likes_count,video_count');
+    const u=j.data&&j.data.user;if(!u)throw new Error(j.error&&j.error.message||'Could not load profile');
+    d.innerHTML='<div class="row"><img class="avatar" src="'+esc(u.avatar_url)+'"><div><b>'+esc(u.display_name)+'</b> <span class="muted">@'+esc(u.username)+'</span><div class="stats muted"><span>Followers '+u.follower_count+'</span><span>Following '+u.following_count+'</span><span>Likes '+u.likes_count+'</span><span>Videos '+u.video_count+'</span></div></div></div>'+
+      '<p class="row"><button class="btn alt" data-a="videos">Load videos</button><button class="btn alt" data-a="post">Post a video</button><button class="btn alt" data-a="remove">Disconnect</button></p><div class="out"></div>';
+    d.querySelector('[data-a=videos]').onclick=()=>videos(a,d);
+    d.querySelector('[data-a=post]').onclick=()=>postForm(a,d);
+    d.querySelector('[data-a=remove]').onclick=()=>{const all=accounts();delete all[a.open_id];ls.set('db_accounts',all);d.remove()};
+  }catch(e){d.innerHTML='<p class="err">'+esc(e.message)+'</p>'}
+}
+async function videos(a,d){
+  const out=d.querySelector('.out');out.innerHTML='Loading…';
+  const t=await token(a);
+  const j=await api(t,'video/list/?fields=id,title,create_time,share_url,view_count,like_count,comment_count,share_count',{method:'POST',body:{max_count:20}});
+  const v=(j.data&&j.data.videos)||[];
+  out.innerHTML=v.length?'<table><tr><th>Posted</th><th>Title</th><th>Views</th><th>Likes</th><th>Comments</th><th>Shares</th></tr>'+v.map(x=>'<tr><td>'+new Date(x.create_time*1000).toLocaleDateString()+'</td><td><a href="'+esc(x.share_url)+'" target="_blank">'+esc((x.title||'(no title)').slice(0,60))+'</a></td><td>'+x.view_count+'</td><td>'+x.like_count+'</td><td>'+x.comment_count+'</td><td>'+x.share_count+'</td></tr>').join('')+'</table>':'<p class="muted">No public videos found. '+esc(j.error&&j.error.message)+'</p>';
+}
+async function postForm(a,d){
+  const out=d.querySelector('.out');out.innerHTML='Loading posting options…';
+  const t=await token(a);
+  const ci=(await api(t,'post/publish/creator_info/query/',{method:'POST',body:{}})).data||{};
+  const opts=(ci.privacy_level_options||[]).map(o=>'<option value="'+esc(o)+'">'+esc(o)+'</option>').join('');
+  out.innerHTML='<p class="muted">Posting to <b>'+esc(ci.creator_nickname)+'</b>. Max video length '+(ci.max_video_post_duration_sec||'?')+'s.</p>'+
+    '<label>Video file (mp4)</label><input type="file" accept="video/mp4,video/quicktime" class="f"><br><br>'+
+    '<label>Caption</label><textarea rows="2" class="c"></textarea><br><br>'+
+    '<label>Who can view</label><select class="p"><option value="">Select…</option>'+opts+'</select><br><br>'+
+    '<label><input type="checkbox" class="cm" style="width:auto"> Allow comments</label><br><br>'+
+    '<p class="muted">By posting, you agree to TikTok\'s <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank">Music Usage Confirmation</a>.</p>'+
+    '<button class="btn go">Post to TikTok</button> <button class="btn alt draft">Send as draft</button><div class="st"></div>';
+  out.querySelector('.go').onclick=()=>upload(a,out,true);
+  out.querySelector('.draft').onclick=()=>upload(a,out,false);
+}
+async function upload(a,out,direct){
+  const st=out.querySelector('.st'),f=out.querySelector('.f').files[0],priv=out.querySelector('.p').value;
+  if(!f){st.innerHTML='<p class="err">Choose a video file.</p>';return}
+  if(direct&&!priv){st.innerHTML='<p class="err">Choose who can view.</p>';return}
+  const t=await token(a);st.innerHTML='<p>Uploading…</p>';
+  const src={source:'FILE_UPLOAD',video_size:f.size,chunk_size:f.size,total_chunk_count:1};
+  const body=direct?{post_info:{title:out.querySelector('.c').value,privacy_level:priv,disable_comment:!out.querySelector('.cm').checked},source_info:src}:{source_info:src};
+  const init=await api(t,direct?'post/publish/video/init/':'post/publish/inbox/video/init/',{method:'POST',body:body});
+  if(!init.data||!init.data.upload_url){st.innerHTML='<p class="err">'+esc(init.error&&init.error.message)+'</p>';return}
+  const put=await fetch(init.data.upload_url,{method:'PUT',headers:{'Content-Type':f.type||'video/mp4','Content-Range':'bytes 0-'+(f.size-1)+'/'+f.size},body:f});
+  if(!put.ok){st.innerHTML='<p class="err">Upload failed ('+put.status+')</p>';return}
+  for(let i=0;i<40;i++){
+    const s=await api(t,'post/publish/status/fetch/',{method:'POST',body:{publish_id:init.data.publish_id}});
+    const status=s.data&&s.data.status;st.innerHTML='<p>Status: '+esc(status)+'</p>';
+    if(status==='PUBLISH_COMPLETE'){st.innerHTML='<p class="ok">Posted to TikTok.</p>';return}
+    if(status==='SEND_TO_USER_INBOX'){st.innerHTML='<p class="ok">Sent to the TikTok inbox as a draft.</p>';return}
+    if(status==='FAILED'){st.innerHTML='<p class="err">Failed: '+esc(s.data.fail_reason)+'</p>';return}
+    await new Promise(r=>setTimeout(r,3000));
+  }
+}
+(async()=>{const c=creds();$('ck').value=c.ck||'';$('cs').value=c.cs||'';await handleCallback();renderAll()})();
+</script>
+</body>
+</html>
