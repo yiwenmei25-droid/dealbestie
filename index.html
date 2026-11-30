@@ -28,6 +28,7 @@ details summary{cursor:pointer}
 <p class="muted">App credentials stay in this browser only. They are only ever sent to TikTok.</p>
 <label>Client key</label><input id="ck"><br><br>
 <label>Client secret</label><input id="cs" type="password"><br><br>
+<label>Posting relay URL</label><input id="rl" placeholder="https://….workers.dev"><br><br>
 <button class="btn" onclick="saveCreds()">Save</button> <span id="credmsg" class="muted"></span>
 </details>
 
@@ -50,7 +51,7 @@ const ls={get:(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k));return v==
 const $=id=>document.getElementById(id);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function creds(){return ls.get('db_creds',{})}
-function saveCreds(){ls.set('db_creds',{ck:$('ck').value.trim(),cs:$('cs').value.trim()});$('credmsg').textContent='Saved.'}
+function saveCreds(){ls.set('db_creds',{ck:$('ck').value.trim(),cs:$('cs').value.trim(),rl:$('rl').value.trim().replace(/\/+$/,'')});$('credmsg').textContent='Saved.'}
 function say(html,cls){$('msg').innerHTML='<p class="'+(cls||'')+'">'+html+'</p>'}
 function login(){
   const c=creds();if(!c.ck){$('setup').open=true;say('Add the client key in Setup first.','err');return}
@@ -58,7 +59,7 @@ function login(){
   location.href='https://www.tiktok.com/v2/auth/authorize/?client_key='+encodeURIComponent(c.ck)+'&scope='+SCOPES+'&response_type=code&redirect_uri='+encodeURIComponent(REDIRECT)+'&state='+st+'&disable_auto_auth=1';
 }
 async function form(url,data){const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(data)});return r.json()}
-async function api(tok,path,opt){opt=opt||{};const h={'Authorization':'Bearer '+tok};if(opt.body)h['Content-Type']='application/json; charset=UTF-8';const r=await fetch(API+path,{method:opt.method||'GET',headers:h,body:opt.body?JSON.stringify(opt.body):undefined});return r.json()}
+async function api(tok,path,opt){opt=opt||{};const h={'Authorization':'Bearer '+tok};if(opt.body)h['Content-Type']='application/json; charset=UTF-8';const base=path.startsWith('post/')&&creds().rl?creds().rl+'/v2/':API;const r=await fetch(base+path,{method:opt.method||'GET',headers:h,body:opt.body?JSON.stringify(opt.body):undefined});return r.json()}
 function accounts(){return ls.get('db_accounts',{})}
 function saveAcc(a){const all=accounts();all[a.open_id]=a;ls.set('db_accounts',all)}
 async function token(a){
@@ -91,7 +92,7 @@ async function renderAcc(a,d){
     d.innerHTML='<div class="row"><img class="avatar" src="'+esc(u.avatar_url)+'"><div><b>'+esc(u.display_name)+'</b><div class="stats muted"><span>Followers '+u.follower_count+'</span><span>Following '+u.following_count+'</span><span>Likes '+u.likes_count+'</span><span>Videos '+u.video_count+'</span></div></div></div>'+
       '<p class="row"><button class="btn alt" data-a="videos">Load videos</button><button class="btn alt" data-a="post">Post a video</button><button class="btn alt" data-a="remove">Disconnect</button></p><div class="out"></div>';
     d.querySelector('[data-a=videos]').onclick=()=>videos(a,d);
-    d.querySelector('[data-a=post]').onclick=()=>postForm(a,d);
+    d.querySelector('[data-a=post]').onclick=()=>postForm(a,d).catch(e=>d.querySelector('.out').innerHTML='<p class="err">Could not reach TikTok posting: '+esc(e.message)+'</p>');
     d.querySelector('[data-a=remove]').onclick=()=>{const all=accounts();delete all[a.open_id];ls.set('db_accounts',all);d.remove()};
   }catch(e){d.innerHTML='<p class="err">'+esc(e.message)+'</p>'}
 }
@@ -114,8 +115,8 @@ async function postForm(a,d){
     '<label><input type="checkbox" class="cm" style="width:auto"> Allow comments</label><br><br>'+
     '<p class="muted">By posting, you agree to TikTok\'s <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank">Music Usage Confirmation</a>.</p>'+
     '<button class="btn go">Post to TikTok</button> <button class="btn alt draft">Send as draft</button><div class="st"></div>';
-  out.querySelector('.go').onclick=()=>upload(a,out,true);
-  out.querySelector('.draft').onclick=()=>upload(a,out,false);
+  out.querySelector('.go').onclick=()=>upload(a,out,true).catch(e=>out.querySelector('.st').innerHTML='<p class="err">'+esc(e.message)+'</p>');
+  out.querySelector('.draft').onclick=()=>upload(a,out,false).catch(e=>out.querySelector('.st').innerHTML='<p class="err">'+esc(e.message)+'</p>');
 }
 async function upload(a,out,direct){
   const st=out.querySelector('.st'),f=out.querySelector('.f').files[0],priv=out.querySelector('.p').value;
@@ -126,7 +127,7 @@ async function upload(a,out,direct){
   const body=direct?{post_info:{title:out.querySelector('.c').value,privacy_level:priv,disable_comment:!out.querySelector('.cm').checked},source_info:src}:{source_info:src};
   const init=await api(t,direct?'post/publish/video/init/':'post/publish/inbox/video/init/',{method:'POST',body:body});
   if(!init.data||!init.data.upload_url){st.innerHTML='<p class="err">'+esc(init.error&&init.error.message)+'</p>';return}
-  const put=await fetch(init.data.upload_url,{method:'PUT',headers:{'Content-Type':f.type||'video/mp4','Content-Range':'bytes 0-'+(f.size-1)+'/'+f.size},body:f});
+  const rl=creds().rl;const put=await fetch(rl?rl+'/upload?u='+encodeURIComponent(init.data.upload_url):init.data.upload_url,{method:'PUT',headers:{'Content-Type':f.type||'video/mp4','Content-Range':'bytes 0-'+(f.size-1)+'/'+f.size},body:f});
   if(!put.ok){st.innerHTML='<p class="err">Upload failed ('+put.status+')</p>';return}
   for(let i=0;i<40;i++){
     const s=await api(t,'post/publish/status/fetch/',{method:'POST',body:{publish_id:init.data.publish_id}});
@@ -137,7 +138,7 @@ async function upload(a,out,direct){
     await new Promise(r=>setTimeout(r,3000));
   }
 }
-(async()=>{const c=creds();$('ck').value=c.ck||'';$('cs').value=c.cs||'';await handleCallback();renderAll()})();
+(async()=>{const c=creds();$('ck').value=c.ck||'';$('cs').value=c.cs||'';$('rl').value=c.rl||'';await handleCallback();renderAll()})();
 </script>
 </body>
 </html>
